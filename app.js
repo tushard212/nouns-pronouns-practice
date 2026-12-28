@@ -42,10 +42,12 @@
   function renderPrompt(question, card) {
     card.append(el("p", "instruction", question.instruction));
     if (question.segments) {
-      const line = el("p", "segments");
-      question.segments.forEach((text, index) => {
-        const part = el("span", "segment");
-        part.append(el("b", "", `(${letters[index]})`), document.createTextNode(text));
+      // Exam format: part (A) / part (B) / part (C) / part (D) / No error (E)
+      const line = el("p", "prompt error-line");
+      question.options.forEach((option, index) => {
+        if (index) line.append(el("span", "slash", " / "));
+        const part = el("span", "segment", `${option.text} `);
+        part.append(el("b", "", `(${letters[index]})`));
         line.append(part);
       });
       card.append(line);
@@ -84,6 +86,9 @@
       button.classList.toggle("picked-wrong", locked && index === choice && choice !== question.answer);
       button.querySelector(".mark").textContent = !locked ? "" : index === question.answer ? "✓ Answer" : index === choice ? "✗ Your choice" : "";
     });
+    card.querySelectorAll(".segment").forEach((part, index) => {
+      part.classList.toggle("error-part", locked && index === question.answer && index < question.segments.length);
+    });
     feedback.replaceChildren();
     feedback.hidden = !locked;
     if (!locked) return;
@@ -91,7 +96,8 @@
     const correct = question.options[question.answer];
     // In error-finding questions the right choice is itself bad English, so say so explicitly.
     const letter = letters[question.answer];
-    const answerText = question.segments ? `the error is in part (${letter}), "${correct.text}"`
+    const answerText = question.segments && question.answer === question.segments.length ? `there is no error (${letter})`
+      : question.segments ? `the error is in part (${letter}), "${correct.text}"`
       : question.answerLead ? `${question.answerLead} (${letter}), "${correct.text}"`
       : question.type === "Identify the incorrect sentence" ? `the incorrect sentence is (${letter}), "${correct.text}"`
         : `(${letter}) ${correct.text}`;
@@ -137,11 +143,12 @@
 
     const fieldset = el("fieldset");
     fieldset.append(el("legend", "", `Question ${number} options`));
-    const options = el("div", "options");
+    const options = el("div", question.segments ? "options letters" : "options");
     question.options.forEach((option, index) => {
       const button = el("button", "option");
       button.type = "button";
       button.append(el("span", "label", `(${letters[index]})`), el("span", "option-text", option.text), el("span", "mark"));
+      if (question.segments) button.setAttribute("aria-label", `(${letters[index]}) ${option.text}`);
       button.addEventListener("click", () => {
         if (answers[question.id] !== undefined) return;
         answers[question.id] = index;
