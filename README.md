@@ -1,6 +1,6 @@
 # Nouns & Pronouns practice
 
-Concept notes and 15 original exam-style questions for SSC CGL, SBI PO and IBPS PO.
+Concept notes and 72 original exam-style questions for SSC CGL, SBI PO and IBPS PO.
 
 Website: <https://tushard212.github.io/nouns-pronouns-practice/>
 

@@ -69,15 +69,14 @@
     card.classList.toggle("locked", locked);
     card.classList.toggle("is-correct", locked && choice === question.answer);
     card.classList.toggle("is-wrong", locked && choice !== question.answer);
-    card.querySelectorAll(".option").forEach((label, index) => {
-      const input = label.querySelector("input");
-      input.disabled = locked;
-      if (locked) input.checked = index === choice;
-      label.classList.toggle("correct-answer", locked && index === question.answer);
-      label.classList.toggle("picked-wrong", locked && index === choice && choice !== question.answer);
+    card.querySelectorAll(".option").forEach((button, index) => {
+      // aria-disabled keeps keyboard focus on the chosen option after it is locked.
+      button.setAttribute("aria-disabled", String(locked));
+      button.setAttribute("aria-pressed", String(index === choice));
+      button.classList.toggle("correct-answer", locked && index === question.answer);
+      button.classList.toggle("picked-wrong", locked && index === choice && choice !== question.answer);
+      button.querySelector(".mark").textContent = !locked ? "" : index === question.answer ? "✓ Answer" : index === choice ? "✗ Your choice" : "";
     });
-    card.querySelector(".check").hidden = locked;
-    card.querySelector(".q-hint").hidden = locked;
     feedback.replaceChildren();
     feedback.hidden = !locked;
     if (!locked) return;
@@ -86,6 +85,7 @@
     // In error-finding questions the right choice is itself bad English, so say so explicitly.
     const letter = letters[question.answer];
     const answerText = question.segments ? `the error is in part (${letter}), "${correct.text}"`
+      : question.answerLead ? `${question.answerLead} (${letter}), "${correct.text}"`
       : question.type === "Identify the incorrect sentence" ? `the incorrect sentence is (${letter}), "${correct.text}"`
         : `(${letter}) ${correct.text}`;
     const conceptLink = el("a", "", `Revise concept ${question.concept.toUpperCase()}: ${question.conceptName}`);
@@ -130,32 +130,20 @@
     fieldset.append(el("legend", "", `Question ${number} options`));
     const options = el("div", "options");
     question.options.forEach((option, index) => {
-      const label = el("label", "option");
-      const input = el("input");
-      input.type = "radio";
-      input.name = `answer-${question.id}`;
-      input.value = String(index);
-      input.addEventListener("change", () => { card.querySelector(".check").disabled = false; });
-      label.append(input, el("span", "label", `(${letters[index]})`), el("span", "", option.text));
-      options.append(label);
+      const button = el("button", "option");
+      button.type = "button";
+      button.append(el("span", "label", `(${letters[index]})`), el("span", "option-text", option.text), el("span", "mark"));
+      button.addEventListener("click", () => {
+        if (answers[question.id] !== undefined) return;
+        answers[question.id] = index;
+        save();
+        renderFeedback(question, card);
+        updateProgress();
+      });
+      options.append(button);
     });
     fieldset.append(options);
     card.append(fieldset);
-
-    const actions = el("div", "q-actions");
-    const check = el("button", "button check", "Check answer");
-    check.type = "button";
-    check.disabled = true;
-    check.addEventListener("click", () => {
-      const picked = card.querySelector("input:checked");
-      if (!picked) return;
-      answers[question.id] = Number(picked.value);
-      save();
-      renderFeedback(question, card);
-      updateProgress();
-    });
-    actions.append(check, el("span", "q-hint", "Choose an option, then check it."));
-    card.append(actions);
 
     const feedback = el("div", "feedback");
     feedback.setAttribute("aria-live", "polite");
@@ -234,11 +222,15 @@
     view.append(nav());
   });
 
+  let currentView = homeView;
+
   function route() {
     const id = decodeURIComponent(location.hash.slice(1));
     const target = id ? document.getElementById(id) : null;
     const view = target?.closest(".view") || homeView;
+    currentView = view;
     viewList.forEach(item => { item.hidden = item !== view; });
+    updateStatus();
     document.title = `${view.dataset.title} | Nouns & Pronouns practice`;
     document.querySelectorAll(".steps a").forEach(link => {
       const active = (link.getAttribute("href") === "#tricky") === (view.dataset.view === "tricky" || view.dataset.view.startsWith("case-"));
@@ -253,17 +245,52 @@
   // Questions are shown in page order: each section's questions sit right below its concept.
   const blocks = [...document.querySelectorAll(".section-practice")].map(node => ({
     node,
-    concept: node.dataset.concept,
+    items: questions.filter(question => node.dataset.concept.split(" ").includes(question.concept)),
     head: [...document.querySelectorAll(".section-head")].filter(head =>
       head.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING).pop(),
   }));
-  const ordered = blocks.flatMap(block => questions.filter(question => question.concept === block.concept));
+  const ordered = blocks.flatMap(block => block.items);
   const numberOf = question => ordered.indexOf(question) + 1;
   const sectionOf = block => ({ id: block.head?.id, label: block.head?.querySelector("span")?.textContent || "", title: block.head?.dataset.title || "" });
 
+  const tally = items => ({
+    total: items.length,
+    done: items.filter(question => answers[question.id] !== undefined).length,
+    right: items.filter(question => answers[question.id] === question.answer).length,
+  });
+
+  const currentBlock = () => blocks.find(block => currentView.contains(block.node));
+
+  // The bar at the top describes the open section; on other pages it covers the whole practice.
+  function updateStatus() {
+    const block = currentBlock();
+    const section = block && sectionOf(block);
+    const { total, done, right } = tally(block ? block.items : questions);
+    byId("status-title").textContent = section ? `${section.label}: ${section.title}` : "All sections";
+    byId("status-detail").textContent = `${done}/${total} attempted · ${right} correct`;
+    byId("progress").max = total || 1;
+    byId("progress").value = done;
+    byId("reset").textContent = section ? `Reset ${section.label}` : "Reset all answers";
+    byId("reset").disabled = done === 0;
+
+    const tabs = byId("section-tabs");
+    tabs.replaceChildren();
+    blocks.forEach((entry, index) => {
+      const info = sectionOf(entry);
+      const count = tally(entry.items);
+      const tab = el("a", count.done === count.total ? "tab done" : "tab");
+      tab.href = `#${info.id}`;
+      tab.title = info.title;
+      tab.setAttribute("aria-label", `${info.label}: ${info.title}, ${count.done} of ${count.total} attempted`);
+      if (entry === block) tab.setAttribute("aria-current", "page");
+      tab.append(el("b", "", String(index + 1)), el("span", "", `${count.done}/${count.total}`));
+      tabs.append(tab);
+    });
+  }
+
   function renderSections() {
     for (const block of blocks) {
-      const items = questions.filter(question => question.concept === block.concept);
+      const items = block.items;
       const section = sectionOf(block);
       const heading = el("div", "practice-head");
       heading.append(
@@ -282,21 +309,16 @@
   function updateProgress() {
     const attempted = questions.filter(question => answers[question.id] !== undefined);
     const correct = attempted.filter(question => answers[question.id] === question.answer);
-    byId("progress").value = attempted.length;
-    byId("progress").max = questions.length;
-    byId("progress-label").textContent = `${attempted.length} of ${questions.length} attempted · ${correct.length} correct`;
-    byId("score-chip").textContent = `${attempted.length} / ${questions.length} attempted`;
+    updateStatus();
 
     const map = byId("section-map");
     map.replaceChildren();
     for (const block of blocks) {
-      const items = questions.filter(question => question.concept === block.concept);
-      const done = items.filter(question => answers[question.id] !== undefined).length;
-      const right = items.filter(question => answers[question.id] === question.answer).length;
-      const status = done === items.length ? `${right}/${items.length} correct` : `${done}/${items.length} attempted`;
+      const { total, done, right } = tally(block.items);
+      const status = done === total ? `${right}/${total} correct` : `${done}/${total} attempted`;
       block.node.querySelector(".section-score").textContent = status;
       const section = sectionOf(block);
-      const link = el("a", done === items.length ? "map-item done" : "map-item");
+      const link = el("a", done === total ? "map-item done" : "map-item");
       link.href = `#${section.id}`;
       link.append(el("strong", "", section.label), el("span", "", section.title), el("small", "", status));
       map.append(link);
@@ -324,7 +346,7 @@
         const item = el("li");
         const jump = el("a", "", `Q${numberOf(question)}`);
         jump.href = `#${question.id}`;
-        const block = blocks.find(entry => entry.concept === question.concept);
+        const block = blocks.find(entry => entry.items.includes(question));
         const section = sectionOf(block);
         const revise = el("a", "", `${section.label}: ${section.title}`);
         revise.href = `#${section.id}`;
@@ -344,11 +366,18 @@
     main.tabIndex = -1;
     main.focus();
   });
+  // Let learners who have already revised jump straight to the questions.
+  blocks.forEach((block, index) => {
+    block.node.id = `practice-${index + 1}`;
+    const jump = el("a", "button jump", `Go to ${block.items.length} questions ↓`);
+    jump.href = `#${block.node.id}`;
+    block.node.closest(".view").querySelector(".view-nav").append(jump);
+  });
+
   window.addEventListener("hashchange", route);
   route();
 
-  const unplaced = questions.filter(question => !blocks.some(block => block.concept === question.concept));
-  if (!questions.length || !blocks.length || unplaced.length) {
+  if (!questions.length || !blocks.length || ordered.length !== questions.length) {
     const target = blocks[0]?.node || byId("summary");
     target.hidden = false;
     target.append(el("p", "tip", "The practice questions could not be loaded. Keep questions.js in the same folder as index.html."));
@@ -360,8 +389,11 @@
   updateProgress();
 
   byId("reset").addEventListener("click", () => {
-    if (!confirm("Clear all your answers and start the practice again?")) return;
-    answers = {};
+    const block = currentBlock();
+    const name = block ? sectionOf(block).label : "";
+    if (!confirm(block ? `Clear your answers in ${name}? Other sections will not change.` : "Clear your answers in all sections?")) return;
+    if (block) block.items.forEach(question => { delete answers[question.id]; });
+    else answers = {};
     save();
     renderSections();
     updateProgress();
