@@ -191,6 +191,8 @@ footer { border-top: 1px solid var(--line); }
 .tab[aria-current] { background: var(--beige); color: var(--ink); border-color: var(--beige); }
 .tab[aria-current] span { color: var(--muted); }
 .view-nav .jump { margin-left: auto; padding: 7px 14px; font-size: 14px; }
+.view-nav .pager:not(:empty) + .jump { margin-left: 0; }
+.tricky-card.done, .tricky-card { background: var(--ink); }
 .view-nav .pager:empty { display: none; }
 @media (max-width: 640px) {
   .header-inner { padding: 6px 14px; gap: 8px; }
